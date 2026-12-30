@@ -11,3 +11,5 @@ venv-embeddings/
 benchmark-data/
 migration-reports/
 __pycache__/
+
+/game-data/

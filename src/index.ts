@@ -7,6 +7,7 @@ import artworksRouter from "./routes/artworks.js";
 import fieldChunkRouter from "./routes/fieldChunk.js";
 import searchRouter from "./routes/search.js";
 import likesRouter from "./routes/likes.js";
+import createGameRouter from "./routes/game.js";
 import { loadPCABasisFromFile } from "./lib/fieldVectors.js";
 import { allowedOrigins } from "./lib/allowedOrigins.js";
 import { CLIENT_HEADER } from "./middleware/likeGuards.js";
@@ -41,6 +42,15 @@ app.use(
     allowedHeaders: ["Content-Type", "Authorization", "Cookie", CLIENT_HEADER],
   })
 );
+
+try {
+  app.use("/api/game", express.json({ limit: "20kb" }), createGameRouter());
+} catch (error) {
+  console.warn("Daily puzzle unavailable. Check GAME_DATA_DIR and restart the API.", error);
+  app.use("/api/game", (_req, res) => {
+    res.status(503).json({ error: "Daily puzzle unavailable" });
+  });
+}
 
 app.use(express.json());
 
