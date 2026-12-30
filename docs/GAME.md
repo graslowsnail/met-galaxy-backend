@@ -59,3 +59,20 @@ The UI labels simulated scores as demo data. They stay in `results.demo.json`.
 ## Deployment
 
 Mount the snapshot files at runtime and point `GAME_DATA_DIR` at the writable directory. Git and Docker exclude `game-data/`. The current score file needs persistent storage and a single backend instance. The game shares the API's port and CORS settings.
+
+### Railway
+
+Do this before deploying the game so the first deploy starts with its data in place.
+
+1. Attach a volume to the backend service with the mount path `/app/game-data`. This is the default data directory, so `GAME_DATA_DIR` is not needed.
+2. Set `RAILWAY_RUN_UID=0` on the service. Railway mounts volumes as root and the image runs as `nodejs`, so without it the puzzle loads but saving a finished game fails with `EACCES`.
+3. Upload `snapshot.json` and `vectors.i8` to the root of the volume. This needs an SSH key registered with `railway ssh keys add`, which can be removed afterwards:
+
+   ```sh
+   railway volume files upload game-data/snapshot.json /snapshot.json
+   railway volume files upload game-data/vectors.i8 /vectors.i8
+   ```
+
+4. After deploying, check `/api/game/puzzle/today`, then finish a puzzle and confirm it appears in `/api/game/stats/today`.
+
+Do not upload local `results.json` or `results.demo.json`. A service with a volume cannot use replicas and is briefly unavailable during each deploy.
