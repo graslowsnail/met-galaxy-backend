@@ -6,7 +6,7 @@ The backend serves the daily puzzle at `/api/game` alongside the artwork routes.
 
 1. Put a matching pair of `snapshot.json` and `vectors.i8` in `game-data/` at the backend repository root. You can move these files from the old frontend's `game-service/data/` folder. To keep previous local scores for the same snapshot, move `results.json` with them.
 2. Run `npm run dev` from the backend root. Check [today's puzzle](http://localhost:8080/api/game/puzzle/today).
-3. Start the frontend with `npm run dev` and open [the game](http://localhost:3000/play). The game uses the frontend's existing `NEXT_PUBLIC_API_URL`.
+3. Start the frontend with `npm run dev` and open [the game](http://localhost:3000/daily). The game uses the frontend's existing `NEXT_PUBLIC_API_URL`.
 
 Use `GAME_DATA_DIR` to select another directory. The backend reads the snapshot at startup. If it cannot load the files, game requests return HTTP 503 and other routes remain available. Restart the backend after replacing the files.
 
