@@ -1,13 +1,14 @@
 import { Router } from "express";
-import { loadResults } from "../lib/game/results.js";
+import { userIdOf } from "../lib/auth.js";
+import { clicksOnFile, isUsernameTaken, leaderboardFor, PAR_MIN_PLAYERS, record, setUsername, statsFor, type PuzzleKey } from "../lib/game/results.js";
 import { createPages, PAGE } from "../lib/game/pages.js";
 import { loadSnapshot, type Card } from "../lib/game/data.js";
+import { gameWriteRateLimit } from "../middleware/gameGuards.js";
 
 type Move = { id: number; kind: "step" | "back" };
 
 export default function createGameRouter() {
   const router = Router();
-  const { record, statsFor } = loadResults();
   const { snapshot, space, byId } = loadSnapshot();
   const { tilesFor } = createPages(space);
   console.log(`Loaded ${snapshot.cards.length} artworks and ${snapshot.puzzles.length} puzzles`);
@@ -29,7 +30,6 @@ export default function createGameRouter() {
   };
   // ?n= lets us try other sample puzzles locally. Results are kept per puzzle.
   const offsetOf = (raw: unknown) => (Number.isInteger(Number(raw)) && Math.abs(Number(raw)) < 1000 ? Number(raw) : 0);
-  const keyOf = (date: string, offset: number) => `${date}:${offset}`;
 
   // Replays a route. A move is either a step to one of the tiles on the current page, or a jump back
   // to any earlier artwork on the path or to the first page (the path is cut back to it). Every move costs one click, and
@@ -61,14 +61,25 @@ export default function createGameRouter() {
     Array.isArray(raw) && raw.length <= 500 && raw.every((m) => m && Number.isInteger(m.id) && (m.kind === "step" || m.kind === "back"))
       ? (raw as Move[]) : null;
 
-  router.get("/puzzle/today", (req, res) => {
+  // The puzzle stays playable when the database is unreachable.
+  const parFor = async (puzzle: PuzzleKey) => {
+    try {
+      const { par, players } = await statsFor(puzzle);
+      return { par, players };
+    } catch (error) {
+      console.error("Could not read game results:", error);
+      return { par: null, players: 0 };
+    }
+  };
+
+  router.get("/puzzle/today", async (req, res) => {
     const date = today();
     const offset = offsetOf(req.query.n);
     const p = puzzleFor(date, offset);
-    const stats = statsFor(keyOf(date, offset));
+    const { par, players } = await parFor({ date, offset });
     res.json({
       date, number: dayNumber(date) + offset, k: PAGE, offset,
-      par: stats.par, players: stats.players, parUnlockAt: stats.parUnlockAt, // par is null until enough people have played
+      par, players, parUnlockAt: PAR_MIN_PLAYERS, // par is null until enough people have played
       target: snapshot.cards[byId.get(p.target)!],
     });
   });
@@ -86,19 +97,19 @@ export default function createGameRouter() {
   const withPar = (clicks: number, par: number | null) => ({ par, overPar: par === null ? null : clicks - par });
 
   // Checks a played route without recording it.
-  router.post("/check", (req, res) => {
+  router.post("/check", async (req, res) => {
     const date = today(), offset = offsetOf(req.body?.n);
     const p = puzzleFor(date, offset);
     const moves = parseMoves(req.body?.moves);
     if (!moves) return res.status(400).json({ error: "moves must be a list of {id, kind}" });
     const r = replay(moves, p.target);
     if (!r.valid) return res.json(r);
-    const par = statsFor(keyOf(date, offset)).par;
-    res.json({ ...r, ...withPar(r.clicks, r.solved ? par : null) });
+    const par = r.solved ? (await parFor({ date, offset })).par : null;
+    res.json({ ...r, ...withPar(r.clicks, par) });
   });
 
   // Replay each submission independently of any earlier /check request.
-  router.post("/result", (req, res) => {
+  router.post("/result", gameWriteRateLimit, async (req, res) => {
     const date = today(), offset = offsetOf(req.body?.n);
     const p = puzzleFor(date, offset);
     const moves = parseMoves(req.body?.moves);
@@ -108,17 +119,46 @@ export default function createGameRouter() {
     }
     const r = replay(moves, p.target);
     if (!r.valid || !r.solved) return res.status(422).json({ error: "That route does not reach today's target" });
-    const key = keyOf(date, offset);
-    const { added } = record(key, player, r.clicks);
-    const stats = statsFor(key, player);
+    const puzzle = { date, offset };
     // The player's score is the one on file, which may be an earlier attempt.
-    const clicks = stats.yourClicks ?? r.clicks;
+    const { clicks, added } = await record(puzzle, { browserId: player, userId: await userIdOf(req), clicks: r.clicks, moves: moves.map(({ id, kind }) => ({ id, kind })) });
+    const stats = await statsFor(puzzle, clicks);
     res.json({ ...r, clicks, firstAttempt: added, ...withPar(clicks, stats.par), stats });
   });
 
-  router.get("/stats/today", (req, res) => {
+  router.get("/stats/today", async (req, res) => {
+    const puzzle = { date: today(), offset: offsetOf(req.query.n) };
     const player = typeof req.query.player === "string" ? req.query.player : undefined;
-    res.json(statsFor(keyOf(today(), offsetOf(req.query.n)), player));
+    res.json(await statsFor(puzzle, player ? await clicksOnFile(puzzle, { browserId: player, userId: null }) : null));
+  });
+
+  // Only the real daily puzzle has a leaderboard, not the ?n= samples.
+  router.get("/leaderboard/today", async (req, res) => {
+    res.json(await leaderboardFor({ date: today(), offset: 0 }, await userIdOf(req)));
+  });
+
+  const parseUsername = (raw: unknown) => {
+    const name = typeof raw === "string" ? raw.normalize("NFKC").trim() : "";
+    return /^[\p{L}\p{N}][\p{L}\p{M}\p{N}._-]{2,19}$/u.test(name) ? name : null;
+  };
+  const INVALID_USERNAME = "Use 3 to 20 letters, numbers, dots, dashes or underscores for your username";
+  const USERNAME_TAKEN = "That username is taken. Try another one.";
+
+  // Lets sign-up reject a username before the account is created. It does not reserve it.
+  router.get("/player/available", gameWriteRateLimit, async (req, res) => {
+    const name = parseUsername(req.query.name);
+    if (!name) return res.status(400).json({ error: INVALID_USERNAME });
+    if (await isUsernameTaken(name)) return res.status(409).json({ error: USERNAME_TAKEN });
+    res.json({ name });
+  });
+
+  router.put("/player", gameWriteRateLimit, async (req, res) => {
+    const userId = await userIdOf(req);
+    if (!userId) return res.status(401).json({ error: "Sign in to choose a username" });
+    const name = parseUsername(req.body?.name);
+    if (!name) return res.status(400).json({ error: INVALID_USERNAME });
+    if (!(await setUsername(userId, name))) return res.status(409).json({ error: USERNAME_TAKEN });
+    res.json({ name });
   });
 
   return router;

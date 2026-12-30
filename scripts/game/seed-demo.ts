@@ -1,7 +1,7 @@
 // Writes made-up results for today's sample puzzles so the results screen can be previewed.
 //   npx tsx scripts/game/seed-demo.ts        then start the service with GAME_DEMO=1
 // Output goes to game-data/results.demo.json. The service only reads it when GAME_DEMO=1 and
-// never mixes it into the real results file. Nothing here is real player data.
+// never saves it to the database. Nothing here is real player data.
 import fs from "node:fs";
 import path from "node:path";
 import { gameDataDir } from "../../src/lib/game/data.js";

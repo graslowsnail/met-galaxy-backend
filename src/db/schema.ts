@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, customType, index, integer, pgEnum, pgTableCreator, primaryKey, serial, text, timestamp, uniqueIndex, varchar, vector } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, date, index, integer, jsonb, pgEnum, pgSchema, pgTableCreator, primaryKey, serial, text, timestamp, uniqueIndex, uuid, varchar, vector } from "drizzle-orm/pg-core";
 
 /**
  * This is an example of how to use the multi-project schema feature of Drizzle ORM. Use the same
@@ -425,5 +425,47 @@ export const imageIngestionAttempts = createTable(
       "chk_image_ingestion_attempt_cost",
       sql`${table.estimatedCostMicroUsd} >= 0`,
     ),
+  ],
+);
+
+// Owned by Neon Auth. Not exported, so drizzle-kit links to it without trying to create it.
+const authUsers = pgSchema("neon_auth").table("user", { id: uuid("id").primaryKey() });
+
+export const gamePlayers = createTable(
+  "game_player",
+  {
+    userId: uuid("userId")
+      .primaryKey()
+      .references(() => authUsers.id, { onDelete: "cascade" }),
+    username: varchar("username", { length: 20 }).notNull(),
+    createdAt: timestamp("createdAt", { withTimezone: true })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_game_player_username").on(sql`lower(${table.username})`),
+  ],
+);
+
+export const gameResults = createTable(
+  "game_result",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    puzzleDate: date("puzzleDate").notNull(),
+    puzzleOffset: integer("puzzleOffset").notNull(),
+    browserId: varchar("browserId", { length: 64 }).notNull(),
+    userId: uuid("userId").references(() => authUsers.id, { onDelete: "cascade" }), // null for a guest
+    clicks: integer("clicks").notNull(),
+    moves: jsonb("moves").$type<{ id: number; kind: "step" | "back" }[]>().notNull(),
+    finishedAt: timestamp("finishedAt", { withTimezone: true })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_game_result_user").on(table.puzzleDate, table.puzzleOffset, table.userId),
+    uniqueIndex("uq_game_result_guest")
+      .on(table.puzzleDate, table.puzzleOffset, table.browserId)
+      .where(sql`${table.userId} IS NULL`),
+    check("chk_game_result_clicks", sql`${table.clicks} > 0`),
   ],
 );
