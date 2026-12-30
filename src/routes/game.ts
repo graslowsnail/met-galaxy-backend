@@ -24,6 +24,7 @@ export default function createGameRouter() {
   // Every player sees the same puzzle until midnight UTC.
   const today = () => new Date().toISOString().slice(0, 10);
   const dayNumber = (date: string) => Math.floor(Date.parse(date + "T00:00:00Z") / 86_400_000);
+  const FIRST_PUZZLE = dayNumber("2026-12-30"); // launch day is puzzle #1
   const puzzleFor = (date: string, offset = 0) => {
     const list = snapshot.puzzles;
     return list[(((dayNumber(date) + offset) % list.length) + list.length) % list.length]!;
@@ -78,7 +79,7 @@ export default function createGameRouter() {
     const p = puzzleFor(date, offset);
     const { par, players } = await parFor({ date, offset });
     res.json({
-      date, number: dayNumber(date) + offset, k: PAGE, offset,
+      date, number: dayNumber(date) - FIRST_PUZZLE + 1 + offset, k: PAGE, offset,
       par, players, parUnlockAt: PAR_MIN_PLAYERS, // par is null until enough people have played
       target: snapshot.cards[byId.get(p.target)!],
     });
