@@ -28,6 +28,7 @@
 
 **Environment variables needed:**
 - `DATABASE_URL` - Your Neon PostgreSQL connection string
+- `NEON_AUTH_BASE_URL` - Neon Auth URL, used to recognise signed-in players
 - `OPENAI_API_KEY` - OpenAI API key for text-query embeddings
 - `AWS_ACCESS_KEY_ID` - AWS access key for S3
 - `AWS_SECRET_ACCESS_KEY` - AWS secret key

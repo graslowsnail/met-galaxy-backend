@@ -43,4 +43,7 @@ GRANT UPDATE (
 
 GRANT SELECT, INSERT, DELETE ON "met-galaxy_artwork_like" TO met_galaxy_api;
 
+GRANT SELECT, INSERT, UPDATE ("username") ON "met-galaxy_game_player" TO met_galaxy_api;
+GRANT SELECT, INSERT, UPDATE ("userId") ON "met-galaxy_game_result" TO met_galaxy_api;
+
 COMMIT;

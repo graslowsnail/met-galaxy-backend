@@ -4,9 +4,10 @@ The backend serves the daily puzzle at `/api/game` alongside the artwork routes.
 
 ## Local setup
 
-1. Put a matching pair of `snapshot.json` and `vectors.i8` in `game-data/` at the backend repository root. You can move these files from the old frontend's `game-service/data/` folder. To keep previous local scores for the same snapshot, move `results.json` with them.
-2. Run `npm run dev` from the backend root. Check [today's puzzle](http://localhost:8080/api/game/puzzle/today).
-3. Start the frontend with `npm run dev` and open [the game](http://localhost:3000/daily). The game uses the frontend's existing `NEXT_PUBLIC_API_URL`.
+1. Put a matching pair of `snapshot.json` and `vectors.i8` in `game-data/` at the backend repository root. You can move these files from the old frontend's `game-service/data/` folder.
+2. Apply the database migrations. Set `NEON_AUTH_BASE_URL` to the Neon Auth URL to recognise signed-in players. Without it everyone plays as a guest.
+3. Run `npm run dev` from the backend root. Check [today's puzzle](http://localhost:8080/api/game/puzzle/today).
+4. Start the frontend with `npm run dev` and open [the game](http://localhost:3000/daily). The game uses the frontend's existing `NEXT_PUBLIC_API_URL`.
 
 Use `GAME_DATA_DIR` to select another directory. The backend reads the snapshot at startup. If it cannot load the files, game requests return HTTP 503 and other routes remain available. Restart the backend after replacing the files.
 
@@ -36,8 +37,17 @@ npx tsx scripts/game/simulate.ts 5 '{"shrink":0.6}'
 - `GET /api/game/puzzle/today`: target card, par. Chosen by UTC date. `?n=` shifts to another sample puzzle for local testing.
 - `GET /api/game/node/:id`: one artwork and the 48 tiles on its page. `?n=` is the puzzle and `?c=` how many clicks it took to get there. Id `0` is the first page (`card` is null). 404 for an unknown id.
 - `POST /api/game/check`: `{ "moves": [{ "id": 123, "kind": "step" | "back" }] }`. A `step` must be a tile on the current page and not already on the path. A `back` must be an earlier artwork on the path, or `0` for the first page, and cuts the path back to it. Every move costs one click. Returns `{ valid, solved, clicks, par, overPar, path }`, or `{ valid: false, reason, badStep }`.
-- `POST /api/game/result`: `{ "moves": [...], "player": "<anonymous id>", "n": 0 }`. Replays the route and, if it reaches the target, records the score (the first finish per player and puzzle counts). Returns the replay plus `stats`.
+- `POST /api/game/result`: `{ "moves": [...], "player": "<anonymous id>", "n": 0 }`. Replays the route and, if it reaches the target, records the score (the first finish per player and puzzle counts). With a sign-in token it is saved to the account, and an earlier guest score from the same browser moves to that account. Returns the replay plus `stats`.
 - `GET /api/game/stats/today?player=&n=`: `players`, `par`, `histogram` (clicks to players), `average`, `yourClicks`, `betterThanPct`, `synthetic`.
+- `GET /api/game/leaderboard/today`: `rows` (the top 10 players with a username as `rank`, `name`, `clicks` and `you`, plus your own row when it is lower) and `you` (`name` and `clicks`, or null for a guest). Equal clicks share a rank. `?n=` samples have no leaderboard.
+- `GET /api/game/player/available?name=`: checks a username before sign-up without reserving it. 400 if it is invalid, 409 if it is taken.
+- `PUT /api/game/player`: `{ "name": "..." }`. Sets the signed-in player's username: 401 for a guest, 400 if it is invalid, 409 if it is taken.
+
+`/result` and the `/player` routes share a limit of 100 requests per IP address every 10 minutes.
+
+## Accounts
+
+The browser sends the Neon Auth token as `Authorization: Bearer <token>`. `src/lib/auth.ts` checks its signature against Neon's public keys. A missing, expired or invalid token makes the request a guest's, so sign-in problems never lose a score. Players are listed only once they have a username. Deleting a user in Neon Auth deletes their username and results.
 
 ## Par
 
@@ -45,7 +55,7 @@ The par players see is the community par, never the true shortest route. It is `
 
 ## Results storage and demo data
 
-The backend saves anonymous results in `results.json` under `GAME_DATA_DIR` (default `game-data/`). The browser supplies the player ID. Clearing browser storage resets that identity.
+Results are in `met-galaxy_game_result` and usernames in `met-galaxy_game_player`. For guests the browser supplies the player ID, so clearing browser storage resets that identity. If the database is unreachable the puzzle still works, but finished games are not saved.
 
 To preview the unlocked par and score chart locally, run the following commands in the backend repository.
 
@@ -58,14 +68,14 @@ The UI labels simulated scores as demo data. They stay in `results.demo.json`.
 
 ## Deployment
 
-Mount the snapshot files at runtime and point `GAME_DATA_DIR` at the writable directory. Git and Docker exclude `game-data/`. The current score file needs persistent storage and a single backend instance. The game shares the API's port and CORS settings.
+Mount the snapshot files at runtime and point `GAME_DATA_DIR` at the directory. Git and Docker exclude `game-data/`. The game shares the API's port and CORS settings.
 
 ### Railway
 
 Do this before deploying the game so the first deploy starts with its data in place.
 
 1. Attach a volume to the backend service with the mount path `/app/game-data`. This is the default data directory, so `GAME_DATA_DIR` is not needed.
-2. Set `RAILWAY_RUN_UID=0` on the service. Railway mounts volumes as root and the image runs as `nodejs`, so without it the puzzle loads but saving a finished game fails with `EACCES`.
+2. Set `RAILWAY_RUN_UID=0` on the service. Railway mounts volumes as root and the image runs as `nodejs`, so without it the app cannot write to the volume.
 3. Upload `snapshot.json` and `vectors.i8` to the root of the volume. This needs an SSH key registered with `railway ssh keys add`, which can be removed afterwards:
 
    ```sh
@@ -73,6 +83,7 @@ Do this before deploying the game so the first deploy starts with its data in pl
    railway volume files upload game-data/vectors.i8 /vectors.i8
    ```
 
-4. After deploying, check `/api/game/puzzle/today`, then finish a puzzle and confirm it appears in `/api/game/stats/today`.
+4. Set `NEON_AUTH_BASE_URL` on the service and run the database migrations.
+5. After deploying, check `/api/game/puzzle/today`, then finish a puzzle and confirm it appears in `/api/game/stats/today`.
 
-Do not upload local `results.json` or `results.demo.json`. A service with a volume cannot use replicas and is briefly unavailable during each deploy.
+Do not upload a local `results.demo.json`. A service with a volume cannot use replicas and is briefly unavailable during each deploy.
