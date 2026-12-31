@@ -34,7 +34,7 @@ npx tsx scripts/game/simulate.ts 5 '{"shrink":0.6}'
 
 ## Endpoints
 
-- `GET /api/game/puzzle/today`: target card, par. Chosen by UTC date. `?n=` shifts to another sample puzzle for local testing.
+- `GET /api/game/puzzle/today`: target card, par. Chosen by UTC date. `number` counts from launch day, 2026-12-30, which is #1. `?n=` shifts to another sample puzzle for local testing.
 - `GET /api/game/node/:id`: one artwork and the 48 tiles on its page. `?n=` is the puzzle and `?c=` how many clicks it took to get there. Id `0` is the first page (`card` is null). 404 for an unknown id.
 - `POST /api/game/check`: `{ "moves": [{ "id": 123, "kind": "step" | "back" }] }`. A `step` must be a tile on the current page and not already on the path. A `back` must be an earlier artwork on the path, or `0` for the first page, and cuts the path back to it. Every move costs one click. Returns `{ valid, solved, clicks, par, overPar, path }`, or `{ valid: false, reason, badStep }`.
 - `POST /api/game/result`: `{ "moves": [...], "player": "<anonymous id>", "n": 0 }`. Replays the route and, if it reaches the target, records the score (the first finish per player and puzzle counts). With a sign-in token it is saved to the account, and an earlier guest score from the same browser moves to that account. Returns the replay plus `stats`.
